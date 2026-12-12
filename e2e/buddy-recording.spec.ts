@@ -3,6 +3,7 @@ import {
   expect,
   test,
   type ElectronApplication,
+  type Locator,
   type Page,
 } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
@@ -385,6 +386,107 @@ test("[SD-008] offers a new recording for an empty transcript", async () => {
   } finally {
     delete process.env.BUDDY_E2E_EMPTY_TRANSCRIPT;
     await closeBuddy(app, "SD-008");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+async function sendOneVoiceTurn(page: Page): Promise<void> {
+  const response = page.waitForResponse(
+    (value) => value.url().endsWith("/v1/turns") && value.status() === 200,
+  );
+  await page.locator(".conversation").click();
+  await page.keyboard.down("Space");
+  await expect(
+    page.getByRole("button", { name: "Остановить и отправить" }),
+  ).toBeVisible();
+  await page.keyboard.up("Space");
+  await response;
+}
+
+async function copyMessage(
+  app: ElectronApplication,
+  page: Page,
+  message: Locator,
+): Promise<string> {
+  await app.evaluate(({ clipboard }) => clipboard.clear());
+  await message.getByRole("button", { name: "Копировать" }).click();
+  return app.evaluate(({ clipboard }) => clipboard.readText());
+}
+
+test("[SD-009] copies a user transcript as plain text", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+    await sendOneVoiceTurn(page);
+    await expect(page.getByText("That sounds great!")).toBeVisible();
+
+    const copied = await copyMessage(
+      app,
+      page,
+      page.locator(".message.user").first(),
+    );
+    expect(copied).toBe("I like to practice English");
+  } finally {
+    await closeBuddy(app, "SD-009");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("[SD-010] copies a middle message without neighbours", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+    await sendOneVoiceTurn(page);
+    await expect(page.getByText("That sounds great!")).toBeVisible();
+    await sendOneVoiceTurn(page);
+    await expect(
+      page.getByText("I remember your English practice."),
+    ).toBeVisible();
+
+    const copied = await copyMessage(
+      app,
+      page,
+      page.locator(".message").nth(1),
+    );
+    expect(copied).toBe("That sounds great!");
+    expect(copied).not.toContain("I like to practice English");
+    expect(copied).not.toContain("I remember your English practice.");
+  } finally {
+    await closeBuddy(app, "SD-010");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("[SD-011] copies a Buddy reply as plain text", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+    await sendOneVoiceTurn(page);
+    await expect(page.getByText("That sounds great!")).toBeVisible();
+
+    const copied = await copyMessage(
+      app,
+      page,
+      page.locator(".message.buddy").first(),
+    );
+    expect(copied).toBe("That sounds great!");
+  } finally {
+    await closeBuddy(app, "SD-011");
     await stopProcess(server);
     await rm(scratch, { recursive: true, force: true });
   }

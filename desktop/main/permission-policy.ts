@@ -15,9 +15,17 @@ export type PermissionAttempt = {
 
 export function isTrustedAudioPermission(attempt: PermissionAttempt): boolean {
   if (attempt.permission !== 'media') return false;
-  if (!attempt.isMainFrame) return false;
-  if (originOf(attempt.origin) !== BUDDY_ORIGIN) return false;
+  if (!isTrustedMainFrameOrigin(attempt)) return false;
   return attempt.mediaTypes.length > 0 && attempt.mediaTypes.every((type) => type === 'audio');
+}
+
+// Copy buttons write the reply text; reading the clipboard is never granted.
+export function isTrustedClipboardWrite(attempt: Omit<PermissionAttempt, 'mediaTypes'>): boolean {
+  return attempt.permission === 'clipboard-sanitized-write' && isTrustedMainFrameOrigin(attempt);
+}
+
+function isTrustedMainFrameOrigin(attempt: Pick<PermissionAttempt, 'origin' | 'isMainFrame'>): boolean {
+  return attempt.isMainFrame && originOf(attempt.origin) === BUDDY_ORIGIN;
 }
 
 export function isTrustedNavigation(url: string): boolean {

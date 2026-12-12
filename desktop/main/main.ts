@@ -1,7 +1,7 @@
 import { app, BrowserWindow, session } from 'electron';
 import type { MediaAccessPermissionRequest } from 'electron';
 
-import { BUDDY_ORIGIN, isTrustedAudioPermission, isTrustedNavigation } from './permission-policy';
+import { BUDDY_ORIGIN, isTrustedAudioPermission, isTrustedClipboardWrite, isTrustedNavigation } from './permission-policy';
 
 // Microphone access is granted only when both Electron permission paths agree:
 // the synchronous check and the asynchronous request.
@@ -16,19 +16,24 @@ function applyPermissionPolicy(): void {
         origin: details.requestingUrl,
         isMainFrame: details.isMainFrame,
         mediaTypes,
+      }) || isTrustedClipboardWrite({
+        permission,
+        origin: details.requestingUrl,
+        isMainFrame: details.isMainFrame,
       }),
     );
   });
 
   buddySession.setPermissionCheckHandler((_contents, permission, requestingOrigin, details) => {
+    const origin = details.requestingUrl ?? requestingOrigin;
     return isTrustedAudioPermission({
       permission,
-      origin: details.requestingUrl ?? requestingOrigin,
+      origin,
       isMainFrame: details.isMainFrame,
       // A missing media type means the frame did not disclose video; an explicit
       // `video` or `unknown` type is denied by the policy.
       mediaTypes: [details.mediaType ?? 'audio'],
-    });
+    }) || isTrustedClipboardWrite({ permission, origin, isMainFrame: details.isMainFrame });
   });
 }
 
