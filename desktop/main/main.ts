@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, session } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, session } from 'electron';
 import type { MediaAccessPermissionRequest } from 'electron';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -6,6 +6,18 @@ import { join } from 'node:path';
 import { BUDDY_ORIGIN, isTrustedAudioPermission, isTrustedClipboardWrite, isTrustedNavigation } from './permission-policy';
 
 const conversationExportChannel = 'conversation:export';
+const replyCopyChannel = 'reply:copy';
+
+// The page clipboard does not show up in Electron's clipboard on the Linux CI display.
+// Copy from the main process, and only from Buddy's own top frame.
+function registerReplyCopy(): void {
+  ipcMain.handle(replyCopyChannel, (event, text: unknown) => {
+    if (typeof text !== 'string') throw new Error('Copy expects text');
+    const frame = event.senderFrame;
+    if (!frame || frame.parent !== null || !isTrustedNavigation(frame.url)) throw new Error('Untrusted copy sender');
+    clipboard.writeText(text);
+  });
+}
 
 // The save dialog runs here, not in the renderer, so the page never touches the file system.
 function registerConversationExport(): void {
@@ -78,7 +90,7 @@ function createWindow(): void {
     backgroundColor: '#f6f4ef',
     show: false,
     webPreferences: {
-      // The renderer is a plain web page: no Node.js. Its only bridge is the export method in preload.ts.
+      // The renderer is a plain web page: no Node.js. Its only bridge is preload.ts.
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -94,6 +106,7 @@ function createWindow(): void {
 
 app.whenReady().then(() => {
   applyPermissionPolicy();
+  registerReplyCopy();
   registerConversationExport();
   createWindow();
 

@@ -10,7 +10,10 @@ import { nextWarmupTopic } from './warmup-topics';
 
 declare global {
   interface Window {
-    buddyDesktop?: { exportConversation: (markdown: string) => Promise<boolean> };
+    buddyDesktop?: {
+      copyText: (text: string) => Promise<void>;
+      exportConversation: (markdown: string) => Promise<boolean>;
+    };
   }
 }
 
@@ -298,8 +301,10 @@ export default function Home() {
   useEffect(() => {
     void refreshMics().catch(() => undefined);
     const onChange = () => { void refreshMics().catch(() => undefined); };
-    navigator.mediaDevices?.addEventListener('devicechange', onChange);
-    return () => navigator.mediaDevices?.removeEventListener('devicechange', onChange);
+    const devices = navigator.mediaDevices;
+    if (!devices || typeof devices.addEventListener !== 'function') return;
+    devices.addEventListener('devicechange', onChange);
+    return () => devices.removeEventListener('devicechange', onChange);
   }, []);
 
   useEffect(() => {
@@ -359,6 +364,12 @@ export default function Home() {
   </main>;
 }
 
+function copyReplyText(text: string): Promise<void> {
+  const bridge = window.buddyDesktop;
+  if (bridge) return bridge.copyText(text);
+  return navigator.clipboard.writeText(text);
+}
+
 function DialogueLine({ message, speaking, onSpeak }: { message: Message; speaking: boolean; onSpeak?: () => void }) {
   const speaker = message.role === 'buddy' ? partnerById(message.partner) : null;
   return <article className={`message ${message.role}`}>
@@ -366,7 +377,7 @@ function DialogueLine({ message, speaking, onSpeak }: { message: Message; speaki
     <p lang="en">{message.text}</p>
     <div className="actions">
       {onSpeak && <button className="copy" type="button" aria-pressed={speaking} onClick={onSpeak}>{speaking ? 'Остановить' : 'Озвучить'}</button>}
-      <button className="copy" type="button" onClick={() => void navigator.clipboard.writeText(message.text)}>Копировать</button>
+      <button className="copy" type="button" onClick={() => void copyReplyText(message.text)}>Копировать</button>
     </div>
   </article>;
 }

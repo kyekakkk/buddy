@@ -411,7 +411,12 @@ async function copyMessage(
 ): Promise<string> {
   await app.evaluate(({ clipboard }) => clipboard.clear());
   await message.getByRole("button", { name: "Копировать" }).click();
-  return app.evaluate(({ clipboard }) => clipboard.readText());
+  let copied = "";
+  await expect.poll(async () => {
+    copied = await app.evaluate(({ clipboard }) => clipboard.readText());
+    return copied;
+  }).not.toBe("");
+  return copied;
 }
 
 test("[SD-009] copies a user transcript as plain text", async () => {
@@ -501,13 +506,9 @@ test("denial and early keyup leave recording inactive", async () => {
     app = await launchBuddy(join(scratch, "electron-profile"));
     const page = await app.firstWindow();
     await page.addInitScript(() => {
-      Object.defineProperty(navigator, "mediaDevices", {
-        value: {
-          getUserMedia: async () => {
-            throw new DOMException("denied", "NotAllowedError");
-          },
-        },
-      });
+      navigator.mediaDevices.getUserMedia = async () => {
+        throw new DOMException("denied", "NotAllowedError");
+      };
     });
     await page.reload();
     await page.getByRole("button", { name: "Записать" }).click();
