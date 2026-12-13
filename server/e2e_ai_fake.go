@@ -10,16 +10,35 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"time"
 )
 
 type e2eFakeAI struct {
-	lastHistory   []DialogueMessage
-	mu            sync.Mutex
-	retryTest     bool
-	attempt       int
-	failedAudio   [sha256.Size]byte
-	failedHistory []DialogueMessage
-	empty         bool
+	lastHistory     []DialogueMessage
+	mu              sync.Mutex
+	retryTest       bool
+	attempt         int
+	failedAudio     [sha256.Size]byte
+	failedHistory   []DialogueMessage
+	empty           bool
+	markdownReply   bool
+	draftAt         time.Time
+	fixedTranscript string
+}
+
+func (ai *e2eFakeAI) Draft(_ context.Context, _ []byte) (string, error) {
+	ai.mu.Lock()
+	defer ai.mu.Unlock()
+	if ai.empty {
+		return "", nil
+	}
+	if ai.draftAt.IsZero() {
+		ai.draftAt = time.Now()
+	}
+	if time.Since(ai.draftAt) < 1200*time.Millisecond {
+		return "I like too", nil
+	}
+	return "I like to practice", nil
 }
 
 func (ai *e2eFakeAI) Transcribe(_ context.Context, audio []byte) (string, error) {
@@ -42,10 +61,13 @@ func (ai *e2eFakeAI) Transcribe(_ context.Context, audio []byte) (string, error)
 	if ai.empty {
 		return "", nil
 	}
+	if ai.fixedTranscript != "" {
+		return ai.fixedTranscript, nil
+	}
 	return "I like to practice English", nil
 }
 
-func (ai *e2eFakeAI) Reply(_ context.Context, history []DialogueMessage, _ string) (string, error) {
+func (ai *e2eFakeAI) Reply(_ context.Context, history []DialogueMessage, _ string, level SpeechLevel, partner Partner) (string, error) {
 	ai.mu.Lock()
 	defer ai.mu.Unlock()
 	if ai.retryTest {
@@ -60,6 +82,18 @@ func (ai *e2eFakeAI) Reply(_ context.Context, history []DialogueMessage, _ strin
 		}
 	}
 	ai.lastHistory = append([]DialogueMessage(nil), history...)
+	switch partner {
+	case partnerBarista:
+		return "What size coffee would you like?", nil
+	case partnerTeacher:
+		return "Let's practise that phrase: I'd like a coffee, please.", nil
+	}
+	if level == speechRich {
+		return "Practising English invites a wider palette of expression: nuanced anecdotes, precise idioms, and carefully layered observations.", nil
+	}
+	if ai.markdownReply {
+		return "Use *bold*, _emphasis_ and # heading", nil
+	}
 	if len(history) == 2 &&
 		history[0].Role == "user" && history[0].Text == "I like to practice English" &&
 		history[1].Role == "buddy" && history[1].Text == "That sounds great!" {
@@ -76,5 +110,5 @@ func (ai *e2eFakeAI) turnHistory() string {
 }
 
 func e2eAI() TurnAI {
-	return &e2eFakeAI{retryTest: os.Getenv("BUDDY_E2E_RETRY_SECOND") == "1", empty: os.Getenv("BUDDY_E2E_EMPTY_TRANSCRIPT") == "1"}
+	return &e2eFakeAI{retryTest: os.Getenv("BUDDY_E2E_RETRY_SECOND") == "1", empty: os.Getenv("BUDDY_E2E_EMPTY_TRANSCRIPT") == "1", markdownReply: os.Getenv("BUDDY_E2E_MARKDOWN_REPLY") == "1", fixedTranscript: os.Getenv("BUDDY_E2E_TRANSCRIPT")}
 }

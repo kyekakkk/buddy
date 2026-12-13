@@ -148,12 +148,29 @@ func (g *Groq) Transcribe(ctx context.Context, audio []byte) (string, error) {
 	return strings.TrimSpace(*response.Text), nil
 }
 
-func (g *Groq) Reply(ctx context.Context, history []DialogueMessage, transcript string) (string, error) {
+func systemPrompt(level SpeechLevel, partner Partner) string {
+	var voice string
+	if level == speechRich {
+		voice = "You are a friendly conversational English practice partner. Continue this same conversation in English. Do not correct or explain the user's English. Use fuller sentences and more varied, precise vocabulary on the same topic."
+	} else {
+		voice = "You are a friendly conversational English practice partner. Continue the conversation naturally in English. Do not correct or explain the user's English; reply briefly with a conversational question or comment. Use short phrases and everyday words."
+	}
+	switch partner {
+	case partnerBarista:
+		return voice + " You are the barista. If the user wants to practise ordering coffee, take the order in character and ask what size they would like. Do not switch into a language lesson."
+	case partnerTeacher:
+		return voice + " You are the English teacher. If the user wants to practise ordering coffee, ask them to try the phrase \"I'd like a coffee, please\" instead of taking the order yourself."
+	default:
+		return voice
+	}
+}
+
+func (g *Groq) Reply(ctx context.Context, history []DialogueMessage, transcript string, level SpeechLevel, partner Partner) (string, error) {
 	type chatMessage struct {
 		Role    string `json:"role"`
 		Content string `json:"content"`
 	}
-	messages := []chatMessage{{Role: "system", Content: "You are a friendly conversational English practice partner. Continue the conversation naturally in English. Do not correct or explain the user's English; reply briefly with a conversational question or comment."}}
+	messages := []chatMessage{{Role: "system", Content: systemPrompt(level, partner)}}
 	for _, message := range history {
 		role := message.Role
 		if role == "buddy" {
