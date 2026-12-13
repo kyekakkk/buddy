@@ -26,6 +26,9 @@ export default function Home() {
   const [meterLive, setMeterLive] = useState(false);
   const [mics, setMics] = useState<MicInput[]>([]);
   const [micId, setMicId] = useState('');
+  const [speech, setSpeech] = useState<'simple' | 'rich'>('simple');
+  const speechRef = useRef(speech);
+  speechRef.current = speech;
   const [status, setStatus] = useState<Status>('ready');
   const [notice, setNotice] = useState('Перед первой отправкой запись и текст диалога будут переданы в Groq для обработки.');
   const [failedTurn, setFailedTurn] = useState<FailedTurn | null>(null);
@@ -102,6 +105,7 @@ export default function Home() {
     const form = new FormData();
     form.append('audio', audio, 'turn.webm');
     form.append('history', JSON.stringify(history));
+    form.append('level', speechRef.current);
     setStatus('waiting');
     try {
       const response = await fetch('/v1/turns', { method: 'POST', body: form });
@@ -241,6 +245,7 @@ export default function Home() {
         <img src="/brand/bear.webp" width="51" height="56" alt="" />
         <img src="/brand/buddy.svg" width="116" height="40" alt="" />
       </h1>
+      <div className="speech" role="group" aria-label="Сложность речи"><button type="button" aria-pressed={speech === 'simple'} onClick={() => setSpeech('simple')}>Простая</button><button type="button" aria-pressed={speech === 'rich'} onClick={() => setSpeech('rich')}>Сложная</button></div>
       <button onClick={() => void exportConversation()} disabled={messages.length === 0}>Экспортировать разговор</button>
       {historyFull && <button onClick={startNewConversation}>Новый разговор</button>}
     </header>

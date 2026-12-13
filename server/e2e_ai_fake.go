@@ -46,7 +46,7 @@ func (ai *e2eFakeAI) Transcribe(_ context.Context, audio []byte) (string, error)
 	return "I like to practice English", nil
 }
 
-func (ai *e2eFakeAI) Reply(_ context.Context, history []DialogueMessage, _ string) (string, error) {
+func (ai *e2eFakeAI) Reply(_ context.Context, history []DialogueMessage, _ string, level SpeechLevel) (string, error) {
 	ai.mu.Lock()
 	defer ai.mu.Unlock()
 	if ai.retryTest {
@@ -61,6 +61,9 @@ func (ai *e2eFakeAI) Reply(_ context.Context, history []DialogueMessage, _ strin
 		}
 	}
 	ai.lastHistory = append([]DialogueMessage(nil), history...)
+	if level == speechRich {
+		return "Practising English invites a wider palette of expression: nuanced anecdotes, precise idioms, and carefully layered observations.", nil
+	}
 	if ai.markdownReply {
 		return "Use *bold*, _emphasis_ and # heading", nil
 	}

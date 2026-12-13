@@ -150,7 +150,7 @@ test("[SD-001][SD-002][SD-005] sends one voice turn after Space keyup through Go
         "Перед первой отправкой запись и текст диалога будут переданы в Groq для обработки.",
       ),
     ).toBeVisible();
-    await page.locator(".conversation").click();
+    await page.locator(".conversation").click({ position: { x: 12, y: 12 } });
     const turns: string[] = [];
     page.on("request", (request) => {
       if (request.url().endsWith("/v1/turns")) turns.push(request.method());
@@ -193,7 +193,7 @@ test("[SD-006] sends ordered history on the second voice turn", async () => {
       if (request.url().endsWith("/v1/turns")) requests.push(request.method());
     });
 
-    await page.locator(".conversation").click();
+    await page.locator(".conversation").click({ position: { x: 12, y: 12 } });
     const firstResponse = page.waitForResponse(
       (response) =>
         response.url().endsWith("/v1/turns") && response.status() === 200,
@@ -332,7 +332,7 @@ test("[SD-007] retries the same failed turn without duplicating history", async 
       if (response.url().endsWith("/v1/turns")) statuses.push(response.status());
     });
     const sendRecording = async () => {
-      await page.locator(".conversation").click();
+      await page.locator(".conversation").click({ position: { x: 12, y: 12 } });
       await page.keyboard.down("Space");
       await expect(page.getByRole("button", { name: "Остановить и отправить" })).toBeVisible();
       await page.keyboard.up("Space");
@@ -395,7 +395,7 @@ async function sendOneVoiceTurn(page: Page): Promise<void> {
   const response = page.waitForResponse(
     (value) => value.url().endsWith("/v1/turns") && value.status() === 200,
   );
-  await page.locator(".conversation").click();
+  await page.locator(".conversation").click({ position: { x: 12, y: 12 } });
   await page.keyboard.down("Space");
   await expect(
     page.getByRole("button", { name: "Остановить и отправить" }),
@@ -636,7 +636,7 @@ test("[SD-015] exports only shown messages during a pending reply", async () => 
     const exportButton = page.getByRole("button", { name: "Экспортировать разговор" });
     const expected = "Вы: I like to practice English\n\nBuddy: That sounds great!\n";
 
-    await page.locator(".conversation").click();
+    await page.locator(".conversation").click({ position: { x: 12, y: 12 } });
     await page.keyboard.down("Space");
     await expect(page.getByRole("button", { name: "Остановить и отправить" })).toBeVisible();
     await exportButton.click();
@@ -924,6 +924,57 @@ test("[SD-023] meter follows the selected mic and the next take uses the new one
     await expect.poll(() => readMeter(page)).toBeLessThan(builtIn - 25);
   } finally {
     await closeBuddy(app, "SD-023");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+const richReply = "Practising English invites a wider palette of expression: nuanced anecdotes, precise idioms, and carefully layered observations.";
+
+test("[SD-024] switches speech complexity without clearing history", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+    await sendOneVoiceTurn(page);
+    await expect(page.getByText("That sounds great!")).toBeVisible();
+    const before = await page.locator(".message p").allTextContents();
+
+    await page.getByRole("button", { name: "Сложная" }).click();
+    await expect(page.getByRole("button", { name: "Сложная" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".message p")).toHaveText(before);
+    await page.getByRole("button", { name: "Простая" }).click();
+    await expect(page.getByRole("button", { name: "Простая" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".message p")).toHaveText(before);
+  } finally {
+    await closeBuddy(app, "SD-024");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("[SD-025] answers the same line simply or with richer vocabulary", async () => {
+  test.setTimeout(90_000);
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+    await sendOneVoiceTurn(page);
+    await expect(page.getByText("That sounds great!")).toBeVisible();
+    await page.getByRole("button", { name: "Сложная" }).click();
+    await sendOneVoiceTurn(page);
+    await expect(page.getByText(richReply)).toBeVisible();
+    await expect(page.getByText("I like to practice English")).toHaveCount(2);
+    expect(richReply.length).toBeGreaterThan("That sounds great!".length);
+    expect(richReply).toContain("nuanced");
+  } finally {
+    await closeBuddy(app, "SD-025");
     await stopProcess(server);
     await rm(scratch, { recursive: true, force: true });
   }

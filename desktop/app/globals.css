@@ -16,6 +16,9 @@ header { flex-wrap: wrap; }
 .message p { margin: 0; font-size: 19px; line-height: 1.5; }
 .message.buddy { padding-left: 28px; }
 footer { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; border-top: 1px solid #dedbd2; padding-top: 20px; }
+.speech { display: inline-flex; gap: 6px; }
+.speech button { padding: 6px 10px; font-size: 14px; background: transparent; color: #3e5b4b; border: 1px solid #3e5b4b; }
+.speech button[aria-pressed="true"] { background: #3e5b4b; color: white; }
 .mic-picker { display: inline-flex; align-items: center; gap: 8px; color: #625f57; font-size: 14px; }
 .mic-picker select { border: 1px solid #cfcbc2; border-radius: 8px; background: #fff; color: #24231f; font: inherit; padding: 6px 8px; }
 .meter { width: 120px; height: 10px; border-radius: 999px; background: #dedbd2; overflow: hidden; }
