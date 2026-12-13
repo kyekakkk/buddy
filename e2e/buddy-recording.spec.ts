@@ -1105,3 +1105,76 @@ test("[SD-029] keeps the transcript when reply generation fails", async () => {
     await rm(scratch, { recursive: true, force: true });
   }
 });
+
+test("[SD-030] lists interlocutors and keeps history when switching", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+    await expect(page.getByRole("button", { name: "Бариста" })).toContainText("Принимает заказ в кофейне");
+    await expect(page.getByRole("button", { name: "Преподаватель" })).toContainText("Помогает отработать фразу");
+    const portraits = await page.locator(".partners img").evaluateAll((images) => images.map((image) => image.getAttribute("src")));
+    expect(new Set(portraits).size).toBe(portraits.length);
+    expect(portraits.length).toBeGreaterThanOrEqual(2);
+    await sendOneVoiceTurn(page);
+    await expect(page.getByText("That sounds great!")).toBeVisible();
+    const before = await page.locator(".message p").allTextContents();
+    await page.getByRole("button", { name: "Преподаватель" }).click();
+    await expect(page.getByRole("button", { name: "Преподаватель" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".message p")).toHaveText(before);
+  } finally {
+    await closeBuddy(app, "SD-030");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("[SD-031] shows the chosen interlocutor name and avatar in the dialogue", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+    await page.getByRole("button", { name: "Бариста" }).click();
+    await sendOneVoiceTurn(page);
+    const reply = page.locator(".message.buddy");
+    await expect(reply.locator(".label")).toHaveText("Бариста");
+    await expect(reply.locator("img")).toHaveAttribute("src", "/partners/barista.svg");
+  } finally {
+    await closeBuddy(app, "SD-031");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("[SD-032] answers the same line as a barista or a teacher", async () => {
+  test.setTimeout(60_000);
+  process.env.BUDDY_E2E_TRANSCRIPT = "Let's practise ordering coffee";
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+    await page.getByRole("button", { name: "Бариста" }).click();
+    await sendOneVoiceTurn(page);
+    await expect(page.getByText("Let's practise ordering coffee", { exact: true })).toBeVisible();
+    await expect(page.getByText("What size coffee would you like?", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Преподаватель" }).click();
+    await sendOneVoiceTurn(page);
+    await expect(page.getByText("Let's practise that phrase: I'd like a coffee, please.", { exact: true })).toBeVisible();
+    await expect(page.getByText("What size coffee would you like?", { exact: true })).toHaveCount(1);
+    await expect(page.getByText("Let's practise ordering coffee", { exact: true })).toHaveCount(2);
+  } finally {
+    delete process.env.BUDDY_E2E_TRANSCRIPT;
+    await closeBuddy(app, "SD-032");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});

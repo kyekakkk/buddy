@@ -18,6 +18,12 @@ header { flex-wrap: wrap; }
 .draft p { font-style: italic; }
 .message.buddy { padding-left: 28px; }
 footer { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; border-top: 1px solid #dedbd2; padding-top: 20px; }
+.partners { display: flex; gap: 8px; flex-wrap: wrap; }
+.partners button { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; background: transparent; color: #3e5b4b; border: 1px solid #3e5b4b; text-align: left; }
+.partners button[aria-pressed="true"] { background: #3e5b4b; color: white; }
+.partners small { display: block; font-size: 12px; font-weight: 450; }
+.partners img, .message img.avatar { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; }
+.who { display: flex; align-items: center; gap: 8px; }
 .speech { display: inline-flex; gap: 6px; }
 .speech button { padding: 6px 10px; font-size: 14px; background: transparent; color: #3e5b4b; border: 1px solid #3e5b4b; }
 .speech button[aria-pressed="true"] { background: #3e5b4b; color: white; }

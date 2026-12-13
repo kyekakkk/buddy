@@ -26,7 +26,7 @@ func (f *fakeAI) Transcribe(_ context.Context, audio []byte) (string, error) {
 	f.audio = append([]byte(nil), audio...)
 	return f.transcript, f.err
 }
-func (f *fakeAI) Reply(_ context.Context, history []DialogueMessage, transcript string, _ SpeechLevel) (string, error) {
+func (f *fakeAI) Reply(_ context.Context, history []DialogueMessage, transcript string, _ SpeechLevel, _ Partner) (string, error) {
 	f.calls = append(f.calls, "reply")
 	f.history = append([]DialogueMessage(nil), history...)
 	if f.replyErr != nil {
@@ -169,6 +169,27 @@ func TestDraftReplacesPartialTranscriptWithoutReply(t *testing.T) {
 	newDraftHandler(silent).ServeHTTP(rr, req)
 	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"transcript":""`) || len(silent.calls) != 1 {
 		t.Fatalf("silence status=%d body=%s calls=%v", rr.Code, rr.Body.String(), silent.calls)
+	}
+}
+
+func TestTurnRejectsUnknownPartner(t *testing.T) {
+	fake := &fakeAI{transcript: "hello", reply: "Hi"}
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, err := mw.CreatePart(textHeader("audio", "turn.webm", "audio/webm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	part.Write([]byte("x"))
+	mw.WriteField("history", `[]`)
+	mw.WriteField("partner", "coach")
+	mw.Close()
+	req := httptest.NewRequest(http.MethodPost, "/v1/turns", &body)
+	req.Header.Set("Content-Type", "multipart/form-data; boundary="+mw.Boundary())
+	rr := httptest.NewRecorder()
+	newTurnHandler(fake).ServeHTTP(rr, req)
+	if rr.Code != http.StatusBadRequest || len(fake.calls) != 0 {
+		t.Fatalf("status=%d body=%s calls=%v", rr.Code, rr.Body.String(), fake.calls)
 	}
 }
 
