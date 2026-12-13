@@ -15,7 +15,7 @@ declare global {
 type Message = { role: 'user' | 'buddy'; text: string };
 type MicInput = { deviceId: string; label: string };
 type Status = 'ready' | 'recording' | 'waiting';
-type FailedTurn = { audio: Blob; history: Message[]; retryable: boolean };
+type FailedTurn = { audio: Blob; history: Message[]; retryable: boolean; shownTranscript?: string };
 
 const maxHistoryMessages = 100;
 
@@ -30,6 +30,7 @@ export default function Home() {
   const speechRef = useRef(speech);
   speechRef.current = speech;
   const [status, setStatus] = useState<Status>('ready');
+  const [draft, setDraft] = useState('');
   const [notice, setNotice] = useState('Перед первой отправкой запись и текст диалога будут переданы в Groq для обработки.');
   const [failedTurn, setFailedTurn] = useState<FailedTurn | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
@@ -42,6 +43,13 @@ export default function Home() {
   const meterFrame = useRef<number | null>(null);
   const meterContext = useRef<AudioContext | null>(null);
   const shownLevel = useRef(0);
+  const draftGen = useRef(0);
+  const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearDraftTimer = () => {
+    if (draftTimer.current != null) clearTimeout(draftTimer.current);
+    draftTimer.current = null;
+  };
 
   const stopMeter = () => {
     meterLiveRef.current = false;
@@ -84,8 +92,11 @@ export default function Home() {
 
   const cancelRecording = (message: string) => {
     sessionToken.current += 1;
+    draftGen.current += 1;
+    clearDraftTimer();
     pendingStart.current = null;
     cancelled.current = true;
+    setDraft('');
     const activeRecorder = recorder.current;
     if (activeRecorder?.state === 'recording') activeRecorder.stop();
     activeRecorder?.stream.getTracks().forEach((track) => track.stop());
@@ -95,8 +106,11 @@ export default function Home() {
     setNotice(message);
   };
 
-  const sendTurn = async (audio: Blob, history: Message[] = messages) => {
+  const sendTurn = async (audio: Blob, history: Message[] = messages, shownTranscript?: string) => {
+    draftGen.current += 1;
+    clearDraftTimer();
     if (!audio.size) {
+      setDraft('');
       setStatus('ready');
       setFailedTurn(null);
       setNotice('Не удалось записать звук. Попробуйте ещё раз.');
@@ -111,18 +125,34 @@ export default function Home() {
       const response = await fetch('/v1/turns', { method: 'POST', body: form });
       if (!response.ok) {
         const retryableStatus = response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500;
-        throw new Error(retryableStatus ? 'temporary turn failure' : 'unusable recording');
+        let transcript = '';
+        try {
+          const body = await response.json() as { transcript?: string };
+          transcript = body.transcript?.trim() ?? '';
+        } catch { /* the failure body is not a transcript */ }
+        if (retryableStatus && transcript && !shownTranscript) {
+          setMessages((current) => [...current, { role: 'user', text: transcript }]);
+          shownTranscript = transcript;
+        }
+        setDraft('');
+        setFailedTurn({ audio, history: [...history], retryable: retryableStatus, shownTranscript });
+        setStatus('ready');
+        setNotice(retryableStatus ? 'Не удалось отправить запись. Повторите отправку или запишите новую реплику.' : 'Не удалось разобрать запись. Запишите реплику заново.');
+        return;
       }
       const result = await response.json() as { transcript: string; reply: string };
-      setMessages((current) => [...current, { role: 'user', text: result.transcript }, { role: 'buddy', text: result.reply }]);
+      setMessages((current) => shownTranscript
+        ? [...current, { role: 'buddy', text: result.reply }]
+        : [...current, { role: 'user', text: result.transcript }, { role: 'buddy', text: result.reply }]);
+      setDraft('');
       setFailedTurn(null);
       setStatus('ready');
       setNotice('Реплика обработана.');
-    } catch (error) {
-      const retryable = !(error instanceof Error && error.message === 'unusable recording');
-      setFailedTurn({ audio, history: [...history], retryable });
+    } catch {
+      setDraft('');
+      setFailedTurn({ audio, history: [...history], retryable: true, shownTranscript });
       setStatus('ready');
-      setNotice(retryable ? 'Не удалось отправить запись. Повторите отправку или запишите новую реплику.' : 'Не удалось разобрать запись. Запишите реплику заново.');
+      setNotice('Не удалось отправить запись. Повторите отправку или запишите новую реплику.');
     }
   };
 
@@ -143,6 +173,35 @@ export default function Home() {
     setNotice('Новый разговор начат.');
   };
 
+  const pollDraft = (gen: number) => {
+    const post = async () => {
+      if (draftGen.current !== gen || recorder.current?.state !== 'recording') return;
+      const active = recorder.current;
+      try { active.requestData(); } catch { /* the recorder is already stopping */ }
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      if (draftGen.current !== gen || recorder.current?.state !== 'recording') return;
+      const blob = new Blob(chunks.current, { type: active.mimeType || 'audio/webm' });
+      if (blob.size) {
+        const form = new FormData();
+        form.append('audio', blob, 'turn.webm');
+        form.append('history', '[]');
+        try {
+          const response = await fetch('/v1/drafts', { method: 'POST', body: form });
+          if (draftGen.current !== gen || recorder.current?.state !== 'recording') return;
+          if (response.ok) {
+            const result = await response.json() as { transcript?: string };
+            const text = result.transcript?.trim() ?? '';
+            if (text) setDraft(text);
+          }
+        } catch { /* a pause or a dropped partial keeps the current draft */ }
+      }
+      if (draftGen.current === gen && recorder.current?.state === 'recording') {
+        draftTimer.current = setTimeout(post, 500);
+      }
+    };
+    draftTimer.current = setTimeout(post, 200);
+  };
+
   const startRecording = async (fromSpace = false) => {
     if (status !== 'ready' || messages.length >= maxHistoryMessages) {
       if (messages.length >= maxHistoryMessages) setNotice('История заполнена. Начните новый разговор.');
@@ -159,10 +218,15 @@ export default function Home() {
         return;
       }
       pendingStart.current = null;
+      clearDraftTimer();
+      setDraft('');
       const mediaRecorder = new MediaRecorder(stream);
       chunks.current = [];
       mediaRecorder.ondataavailable = (event) => { if (event.data.size) chunks.current.push(event.data); };
       mediaRecorder.onerror = () => {
+        draftGen.current += 1;
+        clearDraftTimer();
+        setDraft('');
         stopMeter();
         stream.getTracks().forEach((track) => track.stop());
         recorder.current = null;
@@ -179,6 +243,7 @@ export default function Home() {
       };
       recorder.current = mediaRecorder;
       mediaRecorder.start();
+      pollDraft(draftGen.current);
       try { startMeter(stream); } catch { stopMeter(); }
       void refreshMics();
       setStatus('recording');
@@ -250,9 +315,10 @@ export default function Home() {
       {historyFull && <button onClick={startNewConversation}>Новый разговор</button>}
     </header>
     <section className="conversation" aria-live="polite">
-      {messages.length === 0 ? <div className="empty"><p>Чтобы начать, скажите что-нибудь по-английски.</p>{warmup && <p className="warmup" lang="en">{warmup}</p>}<button type="button" className="copy" onClick={() => setWarmup((current) => nextWarmupTopic(current))}>{warmup ? 'Другой вопрос' : 'Предложить тему'}</button></div> : messages.map((message, index) => <article className={`message ${message.role}`} key={`${message.role}-${index}`}><div className="label">{message.role === 'user' ? 'Вы' : 'Buddy'}</div><p lang="en">{message.text}</p><button className="copy" onClick={() => void navigator.clipboard.writeText(message.text)}>Копировать</button></article>)}
-      {status === 'waiting' && <p className="waiting">Ждём ответ Buddy…</p>}
+      {messages.length === 0 && !draft ? <div className="empty"><p>Чтобы начать, скажите что-нибудь по-английски.</p>{warmup && <p className="warmup" lang="en">{warmup}</p>}<button type="button" className="copy" onClick={() => setWarmup((current) => nextWarmupTopic(current))}>{warmup ? 'Другой вопрос' : 'Предложить тему'}</button></div> : messages.map((message, index) => <article className={`message ${message.role}`} key={`${message.role}-${index}`}><div className="label">{message.role === 'user' ? 'Вы' : 'Buddy'}</div><p lang="en">{message.text}</p><button className="copy" onClick={() => void navigator.clipboard.writeText(message.text)}>Копировать</button></article>)}
+      {draft && <article className="draft" aria-label="Черновик"><div className="label">Черновик</div><p lang="en">{draft}</p></article>}
+      {status === 'waiting' && <p className="waiting">Buddy готовит ответ</p>}
     </section>
-    <footer>{mics.length > 0 && <label className="mic-picker">Микрофон<select value={micId} onChange={(event) => setMicId(event.target.value)}>{mics.map((mic) => <option key={mic.deviceId} value={mic.deviceId}>{mic.label}</option>)}</select></label>}<div className={meterLive ? 'meter live' : 'meter'} role="meter" aria-label="Уровень микрофона" aria-valuemin={0} aria-valuemax={100} aria-valuenow={meterLive ? micLevel : 0}><span style={{ width: `${meterLive ? micLevel : 0}%` }} /></div><button className={status === 'recording' ? 'recording' : ''} onClick={() => status === 'recording' ? stopRecording() : void startRecording()} disabled={status === 'waiting' || historyFull}>{status === 'recording' ? 'Остановить и отправить' : 'Записать'}</button>{failedTurn?.retryable && <button onClick={() => void sendTurn(failedTurn.audio, failedTurn.history)} disabled={status === 'waiting'}>Повторить</button>}{failedTurn && !failedTurn.retryable && <button onClick={() => setFailedTurn(null)} disabled={status === 'waiting'}>Записать заново</button>}<span>{status === 'recording' ? 'Говорите по-английски.' : 'Зажмите пробел, чтобы говорить. Отпустите, чтобы остановить запись.'}</span>{notice && <small>{notice}</small>}</footer>
+    <footer>{mics.length > 0 && <label className="mic-picker">Микрофон<select value={micId} onChange={(event) => setMicId(event.target.value)}>{mics.map((mic) => <option key={mic.deviceId} value={mic.deviceId}>{mic.label}</option>)}</select></label>}<div className={meterLive ? 'meter live' : 'meter'} role="meter" aria-label="Уровень микрофона" aria-valuemin={0} aria-valuemax={100} aria-valuenow={meterLive ? micLevel : 0}><span style={{ width: `${meterLive ? micLevel : 0}%` }} /></div><button className={status === 'recording' ? 'recording' : ''} onClick={() => status === 'recording' ? stopRecording() : void startRecording()} disabled={status === 'waiting' || historyFull}>{status === 'recording' ? 'Остановить и отправить' : 'Записать'}</button>{failedTurn?.retryable && <button onClick={() => void sendTurn(failedTurn.audio, failedTurn.history, failedTurn.shownTranscript)} disabled={status === 'waiting'}>Повторить</button>}{failedTurn && !failedTurn.retryable && <button onClick={() => setFailedTurn(null)} disabled={status === 'waiting'}>Записать заново</button>}<span>{status === 'recording' ? 'Говорите по-английски.' : 'Зажмите пробел, чтобы говорить. Отпустите, чтобы остановить запись.'}</span>{notice && <small>{notice}</small>}</footer>
   </main>;
 }

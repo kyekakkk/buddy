@@ -18,7 +18,7 @@ type fakeAI struct {
 	history           []DialogueMessage
 	transcript, reply string
 	calls             []string
-	err               error
+	err, replyErr     error
 }
 
 func (f *fakeAI) Transcribe(_ context.Context, audio []byte) (string, error) {
@@ -29,6 +29,9 @@ func (f *fakeAI) Transcribe(_ context.Context, audio []byte) (string, error) {
 func (f *fakeAI) Reply(_ context.Context, history []DialogueMessage, transcript string, _ SpeechLevel) (string, error) {
 	f.calls = append(f.calls, "reply")
 	f.history = append([]DialogueMessage(nil), history...)
+	if f.replyErr != nil {
+		return "", f.replyErr
+	}
 	if f.err != nil {
 		return "", f.err
 	}
@@ -123,6 +126,49 @@ func TestTurnUnsupportedAndEmptyTranscript(t *testing.T) {
 	newTurnHandler(fake).ServeHTTP(rr, req)
 	if rr.Code != 422 || len(fake.calls) != 1 || fake.calls[0] != "transcribe" {
 		t.Fatalf("empty status=%d calls=%v", rr.Code, fake.calls)
+	}
+}
+
+func TestTurnReplyErrorReturnsTranscript(t *testing.T) {
+	fake := &fakeAI{transcript: " hello ", replyErr: context.DeadlineExceeded}
+	req := turnRequest(t, []byte("current-audio"), `[]`, "multipart/form-data")
+	rr := httptest.NewRecorder()
+	newTurnHandler(fake).ServeHTTP(rr, req)
+	if rr.Code != http.StatusGatewayTimeout {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var got map[string]string
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["code"] != "timeout" || got["transcript"] != "hello" || fake.calls[0] != "transcribe" || fake.calls[1] != "reply" {
+		t.Fatalf("response=%v calls=%v", got, fake.calls)
+	}
+}
+
+func TestDraftReplacesPartialTranscriptWithoutReply(t *testing.T) {
+	fake := &fakeAI{transcript: " I like too "}
+	req := turnRequest(t, []byte("partial"), `[]`, "multipart/form-data")
+	req.URL.Path = "/v1/drafts"
+	rr := httptest.NewRecorder()
+	newDraftHandler(fake).ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var got map[string]string
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["transcript"] != "I like too" || len(fake.calls) != 1 || fake.calls[0] != "transcribe" {
+		t.Fatalf("response=%v calls=%v", got, fake.calls)
+	}
+
+	silent := &fakeAI{transcript: "   "}
+	req = turnRequest(t, []byte("quiet"), `[]`, "multipart/form-data")
+	rr = httptest.NewRecorder()
+	newDraftHandler(silent).ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"transcript":""`) || len(silent.calls) != 1 {
+		t.Fatalf("silence status=%d body=%s calls=%v", rr.Code, rr.Body.String(), silent.calls)
 	}
 }
 

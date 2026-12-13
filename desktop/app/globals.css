@@ -11,9 +11,11 @@ header { flex-wrap: wrap; }
 .empty p { margin: 0; }
 .warmup { color: #24231f; font-size: 22px; line-height: 1.45; max-width: 36rem; margin: 18px auto 0; }
 .empty button { margin-top: 16px; }
-.message { max-width: 720px; margin: 0 auto 28px; }
+.message, .draft { max-width: 720px; margin: 0 auto 28px; }
+.draft { color: #77736a; }
 .label { color: #3e5b4b; font-size: 13px; font-weight: 700; margin-bottom: 7px; }
-.message p { margin: 0; font-size: 19px; line-height: 1.5; }
+.message p, .draft p { margin: 0; font-size: 19px; line-height: 1.5; }
+.draft p { font-style: italic; }
 .message.buddy { padding-left: 28px; }
 footer { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; border-top: 1px solid #dedbd2; padding-top: 20px; }
 .speech { display: inline-flex; gap: 6px; }

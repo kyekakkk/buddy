@@ -71,7 +71,7 @@ func newTurnHandler(ai TurnAI) http.Handler {
 		}
 		reply, err := ai.Reply(r.Context(), history, transcript, level)
 		if err != nil {
-			writeTurnError(w, mapAIError(err))
+			writeTurnError(w, mapAIError(err), transcript)
 			return
 		}
 		if observer, ok := ai.(turnHistoryObserver); ok {
@@ -193,14 +193,51 @@ func mapAIError(err error) turnError {
 	}
 }
 
-func writeTurnError(w http.ResponseWriter, cause error) {
+type liveTranscriber interface {
+	Draft(context.Context, []byte) (string, error)
+}
+
+func newDraftHandler(ai TurnAI) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		audio, _, _, err := parseTurn(r)
+		if err != nil {
+			writeTurnError(w, err)
+			return
+		}
+		if ai == nil {
+			writeTurnError(w, turnError{"upstream_error", http.StatusBadGateway})
+			return
+		}
+		var transcript string
+		if live, ok := ai.(liveTranscriber); ok {
+			transcript, err = live.Draft(r.Context(), audio)
+		} else {
+			transcript, err = ai.Transcribe(r.Context(), audio)
+		}
+		if err != nil {
+			writeTurnError(w, mapAIError(err))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(struct {
+			Transcript string `json:"transcript"`
+		}{strings.TrimSpace(transcript)})
+	})
+}
+
+func writeTurnError(w http.ResponseWriter, cause error, transcript ...string) {
 	err, ok := cause.(turnError)
 	if !ok {
 		err = turnError{"invalid_request", http.StatusBadRequest}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(err.status)
+	shown := ""
+	if len(transcript) > 0 {
+		shown = transcript[0]
+	}
 	json.NewEncoder(w).Encode(struct {
-		Code string `json:"code"`
-	}{err.code})
+		Code       string `json:"code"`
+		Transcript string `json:"transcript,omitempty"`
+	}{err.code, shown})
 }

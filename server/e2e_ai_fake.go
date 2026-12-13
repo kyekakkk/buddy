@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"time"
 )
 
 type e2eFakeAI struct {
@@ -21,6 +22,22 @@ type e2eFakeAI struct {
 	failedHistory []DialogueMessage
 	empty         bool
 	markdownReply bool
+	draftAt       time.Time
+}
+
+func (ai *e2eFakeAI) Draft(_ context.Context, _ []byte) (string, error) {
+	ai.mu.Lock()
+	defer ai.mu.Unlock()
+	if ai.empty {
+		return "", nil
+	}
+	if ai.draftAt.IsZero() {
+		ai.draftAt = time.Now()
+	}
+	if time.Since(ai.draftAt) < 1200*time.Millisecond {
+		return "I like too", nil
+	}
+	return "I like to practice", nil
 }
 
 func (ai *e2eFakeAI) Transcribe(_ context.Context, audio []byte) (string, error) {
