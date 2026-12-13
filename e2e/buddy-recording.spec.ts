@@ -8,7 +8,7 @@ import {
 } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createConnection } from "node:net";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -517,6 +517,144 @@ test("denial and early keyup leave recording inactive", async () => {
     await expect(page.getByRole("button", { name: "Записать" })).toBeVisible();
   } finally {
     if (app) await app.close();
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+async function stubSaveDialog(app: ElectronApplication, filePath: string): Promise<void> {
+  await app.evaluate(({ dialog }, target) => {
+    const state = globalThis as unknown as { savedDialogCalls: number; savedDefaultPaths: string[] };
+    state.savedDialogCalls = 0;
+    state.savedDefaultPaths = [];
+    dialog.showSaveDialog = (async (...args: unknown[]) => {
+      const options = (args.length > 1 ? args[1] : args[0]) as { defaultPath?: string } | undefined;
+      state.savedDialogCalls += 1;
+      state.savedDefaultPaths.push(options?.defaultPath ?? "");
+      return { canceled: false, filePath: target };
+    }) as typeof dialog.showSaveDialog;
+  }, filePath);
+}
+
+async function savedDialogCalls(app: ElectronApplication): Promise<number> {
+  return app.evaluate(() => (globalThis as unknown as { savedDialogCalls: number }).savedDialogCalls);
+}
+
+async function savedDefaultPaths(app: ElectronApplication): Promise<string[]> {
+  return app.evaluate(() => (globalThis as unknown as { savedDefaultPaths: string[] }).savedDefaultPaths);
+}
+
+test("[SD-012] exports the conversation as buddy-conversation.md in order", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+    const target = join(scratch, "buddy-conversation.md");
+    await stubSaveDialog(app, target);
+    await sendOneVoiceTurn(page);
+    await expect(page.getByText("That sounds great!")).toBeVisible();
+    await sendOneVoiceTurn(page);
+    await expect(page.getByText("I remember your English practice.")).toBeVisible();
+
+    await page.getByRole("button", { name: "Экспортировать разговор" }).click();
+    await expect(page.getByText("Разговор сохранён.")).toBeVisible();
+    expect(await savedDefaultPaths(app)).toEqual(["buddy-conversation.md"]);
+    expect(await readFile(target, "utf8")).toBe(
+      "Вы: I like to practice English\n\nBuddy: That sounds great!\n\nВы: I like to practice English\n\nBuddy: I remember your English practice.\n",
+    );
+  } finally {
+    await closeBuddy(app, "SD-012");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("[SD-013] keeps Markdown symbols and authors in the exported file", async () => {
+  process.env.BUDDY_E2E_MARKDOWN_REPLY = "1";
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+    const target = join(scratch, "buddy-conversation.md");
+    await stubSaveDialog(app, target);
+    await sendOneVoiceTurn(page);
+    await expect(page.getByText("Use *bold*, _emphasis_ and # heading")).toBeVisible();
+
+    await page.getByRole("button", { name: "Экспортировать разговор" }).click();
+    await expect(page.getByText("Разговор сохранён.")).toBeVisible();
+    expect(await readFile(target, "utf8")).toBe(
+      "Вы: I like to practice English\n\nBuddy: Use *bold*, _emphasis_ and # heading\n",
+    );
+  } finally {
+    delete process.env.BUDDY_E2E_MARKDOWN_REPLY;
+    await closeBuddy(app, "SD-013");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("[SD-014] keeps export disabled for an empty conversation", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+    await stubSaveDialog(app, join(scratch, "buddy-conversation.md"));
+
+    const exportButton = page.getByRole("button", { name: "Экспортировать разговор" });
+    await expect(exportButton).toBeDisabled();
+    expect(await savedDialogCalls(app)).toBe(0);
+    await expect(page.locator(".message")).toHaveCount(0);
+  } finally {
+    await closeBuddy(app, "SD-014");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("[SD-015] exports only shown messages during a pending reply", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+    const target = join(scratch, "buddy-conversation.md");
+    await stubSaveDialog(app, target);
+    await sendOneVoiceTurn(page);
+    await expect(page.getByText("That sounds great!")).toBeVisible();
+
+    const exportButton = page.getByRole("button", { name: "Экспортировать разговор" });
+    const expected = "Вы: I like to practice English\n\nBuddy: That sounds great!\n";
+
+    await page.locator(".conversation").click();
+    await page.keyboard.down("Space");
+    await expect(page.getByRole("button", { name: "Остановить и отправить" })).toBeVisible();
+    await exportButton.click();
+    await expect(page.getByText("Разговор сохранён.")).toBeVisible();
+    expect(await readFile(target, "utf8")).toBe(expected);
+
+    await page.route("**/v1/turns", async (route) => {
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, 1_500));
+      await route.continue();
+    });
+    await page.keyboard.up("Space");
+    await expect(page.getByText("Ждём ответ Buddy…")).toBeVisible();
+    await rm(target, { force: true });
+    await exportButton.click();
+    await expect.poll(async () => readFile(target, "utf8").catch(() => "")).toBe(expected);
+    await expect(page.getByText("Разговор сохранён.")).toBeVisible();
+  } finally {
+    await closeBuddy(app, "SD-015");
     await stopProcess(server);
     await rm(scratch, { recursive: true, force: true });
   }

@@ -20,6 +20,7 @@ type e2eFakeAI struct {
 	failedAudio   [sha256.Size]byte
 	failedHistory []DialogueMessage
 	empty         bool
+	markdownReply bool
 }
 
 func (ai *e2eFakeAI) Transcribe(_ context.Context, audio []byte) (string, error) {
@@ -60,6 +61,9 @@ func (ai *e2eFakeAI) Reply(_ context.Context, history []DialogueMessage, _ strin
 		}
 	}
 	ai.lastHistory = append([]DialogueMessage(nil), history...)
+	if ai.markdownReply {
+		return "Use *bold*, _emphasis_ and # heading", nil
+	}
 	if len(history) == 2 &&
 		history[0].Role == "user" && history[0].Text == "I like to practice English" &&
 		history[1].Role == "buddy" && history[1].Text == "That sounds great!" {
@@ -76,5 +80,5 @@ func (ai *e2eFakeAI) turnHistory() string {
 }
 
 func e2eAI() TurnAI {
-	return &e2eFakeAI{retryTest: os.Getenv("BUDDY_E2E_RETRY_SECOND") == "1", empty: os.Getenv("BUDDY_E2E_EMPTY_TRANSCRIPT") == "1"}
+	return &e2eFakeAI{retryTest: os.Getenv("BUDDY_E2E_RETRY_SECOND") == "1", empty: os.Getenv("BUDDY_E2E_EMPTY_TRANSCRIPT") == "1", markdownReply: os.Getenv("BUDDY_E2E_MARKDOWN_REPLY") == "1"}
 }

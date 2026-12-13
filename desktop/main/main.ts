@@ -1,7 +1,28 @@
-import { app, BrowserWindow, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, session } from 'electron';
 import type { MediaAccessPermissionRequest } from 'electron';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import { BUDDY_ORIGIN, isTrustedAudioPermission, isTrustedClipboardWrite, isTrustedNavigation } from './permission-policy';
+
+const conversationExportChannel = 'conversation:export';
+
+// The save dialog runs here, not in the renderer, so the page never touches the file system.
+function registerConversationExport(): void {
+  ipcMain.handle(conversationExportChannel, async (event, markdown: unknown) => {
+    if (typeof markdown !== 'string') throw new Error('Conversation export expects text');
+    const frame = event.senderFrame;
+    if (!frame || frame.parent !== null || !isTrustedNavigation(frame.url)) throw new Error('Untrusted export sender');
+
+    const options = { defaultPath: 'buddy-conversation.md', filters: [{ name: 'Markdown', extensions: ['md'] }] };
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const result = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
+    if (result.canceled || !result.filePath) return false;
+
+    await writeFile(result.filePath, markdown, 'utf8');
+    return true;
+  });
+}
 
 // Microphone access is granted only when both Electron permission paths agree:
 // the synchronous check and the asynchronous request.
@@ -57,11 +78,12 @@ function createWindow(): void {
     backgroundColor: '#f6f4ef',
     show: false,
     webPreferences: {
-      // The renderer is a plain web page: no Node.js, no preload bridge.
+      // The renderer is a plain web page: no Node.js. Its only bridge is the export method in preload.ts.
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
+      preload: join(__dirname, 'preload.js'),
     },
   });
 
@@ -72,6 +94,7 @@ function createWindow(): void {
 
 app.whenReady().then(() => {
   applyPermissionPolicy();
+  registerConversationExport();
   createWindow();
 
   app.on('activate', () => {

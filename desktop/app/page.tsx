@@ -2,6 +2,14 @@
 
 import { useEffect, useRef, useState } from 'react';
 
+import { conversationMarkdown } from './conversation-export';
+
+declare global {
+  interface Window {
+    buddyDesktop?: { exportConversation: (markdown: string) => Promise<boolean> };
+  }
+}
+
 type Message = { role: 'user' | 'buddy'; text: string };
 type Status = 'ready' | 'recording' | 'waiting';
 type FailedTurn = { audio: Blob; history: Message[]; retryable: boolean };
@@ -63,6 +71,17 @@ export default function Home() {
       setFailedTurn({ audio, history: [...history], retryable });
       setStatus('ready');
       setNotice(retryable ? 'Не удалось отправить запись. Повторите отправку или запишите новую реплику.' : 'Не удалось разобрать запись. Запишите реплику заново.');
+    }
+  };
+
+  const exportConversation = async () => {
+    try {
+      const bridge = window.buddyDesktop;
+      if (!bridge) throw new Error('Desktop export is unavailable');
+      const saved = await bridge.exportConversation(conversationMarkdown(messages));
+      if (saved) setNotice('Разговор сохранён.');
+    } catch {
+      setNotice('Не удалось сохранить файл. Попробуйте ещё раз.');
     }
   };
 
@@ -154,6 +173,7 @@ export default function Home() {
         <img src="/brand/bear.webp" width="51" height="56" alt="" />
         <img src="/brand/buddy.svg" width="116" height="40" alt="" />
       </h1>
+      <button onClick={() => void exportConversation()} disabled={messages.length === 0}>Экспортировать разговор</button>
       {historyFull && <button onClick={startNewConversation}>Новый разговор</button>}
     </header>
     <section className="conversation" aria-live="polite">
