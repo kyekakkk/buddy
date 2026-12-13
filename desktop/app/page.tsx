@@ -13,6 +13,7 @@ declare global {
 }
 
 type Message = { role: 'user' | 'buddy'; text: string };
+type MicInput = { deviceId: string; label: string };
 type Status = 'ready' | 'recording' | 'waiting';
 type FailedTurn = { audio: Blob; history: Message[]; retryable: boolean };
 
@@ -23,6 +24,8 @@ export default function Home() {
   const [warmup, setWarmup] = useState<string | null>(null);
   const [micLevel, setMicLevel] = useState(0);
   const [meterLive, setMeterLive] = useState(false);
+  const [mics, setMics] = useState<MicInput[]>([]);
+  const [micId, setMicId] = useState('');
   const [status, setStatus] = useState<Status>('ready');
   const [notice, setNotice] = useState('Перед первой отправкой запись и текст диалога будут переданы в Groq для обработки.');
   const [failedTurn, setFailedTurn] = useState<FailedTurn | null>(null);
@@ -145,7 +148,8 @@ export default function Home() {
     cancelled.current = false;
     pendingStart.current = { token, fromSpace };
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      const audio = micId ? { deviceId: { exact: micId } } : true;
+      const stream = await navigator.mediaDevices.getUserMedia({ audio, video: false });
       if (pendingStart.current?.token !== token || (fromSpace && !spaceHeld.current)) {
         stream.getTracks().forEach((track) => track.stop());
         return;
@@ -172,6 +176,7 @@ export default function Home() {
       recorder.current = mediaRecorder;
       mediaRecorder.start();
       try { startMeter(stream); } catch { stopMeter(); }
+      void refreshMics();
       setStatus('recording');
       setNotice('Идёт запись. Отпустите пробел или нажмите «Остановить и отправить».');
     } catch {
@@ -181,6 +186,21 @@ export default function Home() {
     }
   };
 
+  const refreshMics = async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    const listed = await navigator.mediaDevices.enumerateDevices();
+    const inputs = listed.filter((device) => device.kind === 'audioinput');
+    setMics(inputs.map((device, index) => ({ deviceId: device.deviceId, label: device.label || `Микрофон ${index + 1}` })));
+    setMicId((current) => (current && inputs.some((device) => device.deviceId === current) ? current : inputs[0]?.deviceId || ''));
+  };
+
+  useEffect(() => {
+    void refreshMics().catch(() => undefined);
+    const onChange = () => { void refreshMics().catch(() => undefined); };
+    navigator.mediaDevices?.addEventListener('devicechange', onChange);
+    return () => navigator.mediaDevices?.removeEventListener('devicechange', onChange);
+  }, []);
+
   useEffect(() => {
     void fetch('/healthz').then((response) => {
       if (!response.ok) throw new Error('health check failed');
@@ -189,7 +209,7 @@ export default function Home() {
 
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
-      if (event.code !== 'Space' || event.repeat || spaceHeld.current || (event.target as HTMLElement)?.matches('button, input, textarea')) return;
+      if (event.code !== 'Space' || event.repeat || spaceHeld.current || (event.target as HTMLElement)?.matches('button, input, textarea, select')) return;
       event.preventDefault(); spaceHeld.current = true; void startRecording(true);
     };
     const up = (event: KeyboardEvent) => {
@@ -228,6 +248,6 @@ export default function Home() {
       {messages.length === 0 ? <div className="empty"><p>Чтобы начать, скажите что-нибудь по-английски.</p>{warmup && <p className="warmup" lang="en">{warmup}</p>}<button type="button" className="copy" onClick={() => setWarmup((current) => nextWarmupTopic(current))}>{warmup ? 'Другой вопрос' : 'Предложить тему'}</button></div> : messages.map((message, index) => <article className={`message ${message.role}`} key={`${message.role}-${index}`}><div className="label">{message.role === 'user' ? 'Вы' : 'Buddy'}</div><p lang="en">{message.text}</p><button className="copy" onClick={() => void navigator.clipboard.writeText(message.text)}>Копировать</button></article>)}
       {status === 'waiting' && <p className="waiting">Ждём ответ Buddy…</p>}
     </section>
-    <footer><div className={meterLive ? 'meter live' : 'meter'} role="meter" aria-label="Уровень микрофона" aria-valuemin={0} aria-valuemax={100} aria-valuenow={meterLive ? micLevel : 0}><span style={{ width: `${meterLive ? micLevel : 0}%` }} /></div><button className={status === 'recording' ? 'recording' : ''} onClick={() => status === 'recording' ? stopRecording() : void startRecording()} disabled={status === 'waiting' || historyFull}>{status === 'recording' ? 'Остановить и отправить' : 'Записать'}</button>{failedTurn?.retryable && <button onClick={() => void sendTurn(failedTurn.audio, failedTurn.history)} disabled={status === 'waiting'}>Повторить</button>}{failedTurn && !failedTurn.retryable && <button onClick={() => setFailedTurn(null)} disabled={status === 'waiting'}>Записать заново</button>}<span>{status === 'recording' ? 'Говорите по-английски.' : 'Зажмите пробел, чтобы говорить. Отпустите, чтобы остановить запись.'}</span>{notice && <small>{notice}</small>}</footer>
+    <footer>{mics.length > 0 && <label className="mic-picker">Микрофон<select value={micId} onChange={(event) => setMicId(event.target.value)}>{mics.map((mic) => <option key={mic.deviceId} value={mic.deviceId}>{mic.label}</option>)}</select></label>}<div className={meterLive ? 'meter live' : 'meter'} role="meter" aria-label="Уровень микрофона" aria-valuemin={0} aria-valuemax={100} aria-valuenow={meterLive ? micLevel : 0}><span style={{ width: `${meterLive ? micLevel : 0}%` }} /></div><button className={status === 'recording' ? 'recording' : ''} onClick={() => status === 'recording' ? stopRecording() : void startRecording()} disabled={status === 'waiting' || historyFull}>{status === 'recording' ? 'Остановить и отправить' : 'Записать'}</button>{failedTurn?.retryable && <button onClick={() => void sendTurn(failedTurn.audio, failedTurn.history)} disabled={status === 'waiting'}>Повторить</button>}{failedTurn && !failedTurn.retryable && <button onClick={() => setFailedTurn(null)} disabled={status === 'waiting'}>Записать заново</button>}<span>{status === 'recording' ? 'Говорите по-английски.' : 'Зажмите пробел, чтобы говорить. Отпустите, чтобы остановить запись.'}</span>{notice && <small>{notice}</small>}</footer>
   </main>;
 }

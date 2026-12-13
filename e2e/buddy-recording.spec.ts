@@ -845,3 +845,86 @@ test("[SD-021] returns the meter to inactive after recording stops", async () =>
     await rm(scratch, { recursive: true, force: true });
   }
 });
+
+async function installTwoMics(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const inputs = [
+      { deviceId: "built-in", kind: "audioinput", label: "Встроенный микрофон", groupId: "a", toJSON() { return this; } },
+      { deviceId: "headset", kind: "audioinput", label: "Гарнитура", groupId: "b", toJSON() { return this; } },
+    ];
+    navigator.mediaDevices.enumerateDevices = async () => inputs as unknown as MediaDeviceInfo[];
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      const audio = constraints?.audio;
+      const device = audio && typeof audio === "object" ? audio.deviceId : undefined;
+      const requested = device && typeof device === "object" && "exact" in device ? String(device.exact ?? "") : "";
+      (window as unknown as { __lastMic: string }).__lastMic = requested;
+      const ctx = new AudioContext();
+      const osc = ctx.createOscillator();
+      const amp = ctx.createGain();
+      amp.gain.value = requested === "headset" ? 0.04 : 0.45;
+      const dest = ctx.createMediaStreamDestination();
+      osc.frequency.value = 440;
+      osc.connect(amp);
+      amp.connect(dest);
+      osc.start();
+      if (ctx.state === "suspended") await ctx.resume();
+      return dest.stream;
+    };
+  });
+  await page.reload();
+}
+
+async function lastMic(page: Page): Promise<string> {
+  return page.evaluate(() => (window as unknown as { __lastMic?: string }).__lastMic ?? "");
+}
+
+test("[SD-022] lists the built-in mic and headset with the current choice", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+    await installTwoMics(page);
+    const picker = page.getByRole("combobox", { name: "Микрофон" });
+    await expect(picker.getByRole("option", { name: "Встроенный микрофон" })).toHaveCount(1);
+    await expect(picker.getByRole("option", { name: "Гарнитура" })).toHaveCount(1);
+    await expect(picker).toHaveValue("built-in");
+  } finally {
+    await closeBuddy(app, "SD-022");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("[SD-023] meter follows the selected mic and the next take uses the new one", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+    await installTwoMics(page);
+    const picker = page.getByRole("combobox", { name: "Микрофон" });
+    await expect(picker).toHaveValue("built-in");
+    await page.getByRole("button", { name: "Записать" }).click();
+    await expect(page.getByRole("button", { name: "Остановить и отправить" })).toBeVisible();
+    await expect.poll(() => readMeter(page)).toBeGreaterThan(25);
+    const builtIn = await readMeter(page);
+    expect(await lastMic(page)).toBe("built-in");
+    await page.getByRole("button", { name: "Остановить и отправить" }).click();
+    await expect(page.getByRole("button", { name: "Записать" })).toBeEnabled();
+
+    await picker.selectOption("headset");
+    await page.getByRole("button", { name: "Записать" }).click();
+    await expect(page.getByRole("button", { name: "Остановить и отправить" })).toBeVisible();
+    expect(await lastMic(page)).toBe("headset");
+    await expect.poll(() => readMeter(page)).toBeLessThan(builtIn - 25);
+  } finally {
+    await closeBuddy(app, "SD-023");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
