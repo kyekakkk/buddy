@@ -1178,3 +1178,97 @@ test("[SD-032] answers the same line as a barista or a teacher", async () => {
     await rm(scratch, { recursive: true, force: true });
   }
 });
+
+async function installReplyVoice(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const log = { spoken: [] as string[], cancels: 0 };
+    const target = window as unknown as {
+      __buddyVoiceLog: { spoken: string[]; cancels: number };
+      __buddyVoice: { speak(text: string, onend: () => void): void; cancel(): void };
+    };
+    target.__buddyVoiceLog = log;
+    target.__buddyVoice = {
+      speak(text) {
+        log.spoken.push(text);
+      },
+      cancel() {
+        log.cancels += 1;
+      },
+    };
+  });
+  await page.reload();
+}
+
+function voiceLog(page: Page): Promise<{ spoken: string[]; cancels: number }> {
+  return page.evaluate(() => (window as unknown as { __buddyVoiceLog: { spoken: string[]; cancels: number } }).__buddyVoiceLog);
+}
+
+test("[SD-033] speaks the shown reply and keeps the text", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+    await installReplyVoice(page);
+    await sendOneVoiceTurn(page);
+    await expect(page.getByText("That sounds great!")).toBeVisible();
+    await page.getByRole("button", { name: "Озвучить", exact: true }).click();
+    await expect.poll(async () => (await voiceLog(page)).spoken).toEqual(["That sounds great!"]);
+    await expect(page.locator(".message.buddy p")).toHaveText("That sounds great!");
+  } finally {
+    await closeBuddy(app, "SD-033");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("[SD-034] stops playback and starts it again from the beginning", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+    await installReplyVoice(page);
+    await sendOneVoiceTurn(page);
+    await expect(page.getByText("That sounds great!")).toBeVisible();
+    const speak = page.getByRole("button", { name: "Озвучить", exact: true });
+    await speak.click();
+    await page.getByRole("button", { name: "Остановить", exact: true }).click();
+    await speak.click();
+    await expect.poll(async () => (await voiceLog(page)).spoken).toEqual(["That sounds great!", "That sounds great!"]);
+    expect((await voiceLog(page)).cancels).toBeGreaterThan(0);
+  } finally {
+    await closeBuddy(app, "SD-034");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("[SD-035] keeps Buddy's voice out of the next transcript", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+    await installReplyVoice(page);
+    await sendOneVoiceTurn(page);
+    await expect(page.getByText("That sounds great!")).toBeVisible();
+    await page.getByRole("button", { name: "Озвучить", exact: true }).click();
+    const cancels = (await voiceLog(page)).cancels;
+    await page.getByRole("button", { name: "Записать" }).click();
+    await expect.poll(async () => (await voiceLog(page)).cancels).toBeGreaterThan(cancels);
+    await page.getByRole("button", { name: "Остановить и отправить" }).click();
+    await expect(page.locator(".message.user p").last()).toHaveText("I like to practice English");
+    await expect(page.locator(".message.user", { hasText: "That sounds great!" })).toHaveCount(0);
+  } finally {
+    await closeBuddy(app, "SD-035");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});

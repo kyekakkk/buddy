@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { conversationMarkdown } from './conversation-export';
 import { levelFromTimeDomain } from './mic-level';
 import { partnerById, partners, type PartnerId } from './partners';
+import { activeVoice } from './speak-reply';
 import { nextWarmupTopic } from './warmup-topics';
 
 declare global {
@@ -31,6 +32,7 @@ export default function Home() {
   const speechRef = useRef(speech);
   speechRef.current = speech;
   const [partner, setPartner] = useState<PartnerId>('buddy');
+  const [spokenKey, setSpokenKey] = useState<string | null>(null);
   const partnerRef = useRef(partner);
   partnerRef.current = partner;
   const [status, setStatus] = useState<Status>('ready');
@@ -172,7 +174,31 @@ export default function Home() {
     }
   };
 
+  const stopVoice = () => {
+    activeVoice().cancel();
+    setSpokenKey(null);
+  };
+
+  const toggleVoice = (key: string, text: string) => {
+    const voice = activeVoice();
+    if (spokenKey === key) {
+      voice.cancel();
+      setSpokenKey(null);
+      return;
+    }
+    try {
+      voice.cancel();
+      setSpokenKey(key);
+      voice.speak(text, () => setSpokenKey((current) => (current === key ? null : current)));
+    } catch {
+      voice.cancel();
+      setSpokenKey(null);
+      setNotice('Не удалось озвучить реплику.');
+    }
+  };
+
   const startNewConversation = () => {
+    stopVoice();
     setMessages([]);
     setFailedTurn(null);
     setNotice('Новый разговор начат.');
@@ -212,6 +238,7 @@ export default function Home() {
       if (messages.length >= maxHistoryMessages) setNotice('История заполнена. Начните новый разговор.');
       return;
     }
+    stopVoice();
     const token = ++sessionToken.current;
     cancelled.current = false;
     pendingStart.current = { token, fromSpace };
@@ -321,7 +348,10 @@ export default function Home() {
       {historyFull && <button onClick={startNewConversation}>Новый разговор</button>}
     </header>
     <section className="conversation" aria-live="polite">
-      {messages.length === 0 && !draft ? <div className="empty"><p>Чтобы начать, скажите что-нибудь по-английски.</p>{warmup && <p className="warmup" lang="en">{warmup}</p>}<button type="button" className="copy" onClick={() => setWarmup((current) => nextWarmupTopic(current))}>{warmup ? 'Другой вопрос' : 'Предложить тему'}</button></div> : messages.map((message, index) => <DialogueLine message={message} key={`${message.role}-${index}`} />)}
+      {messages.length === 0 && !draft ? <div className="empty"><p>Чтобы начать, скажите что-нибудь по-английски.</p>{warmup && <p className="warmup" lang="en">{warmup}</p>}<button type="button" className="copy" onClick={() => setWarmup((current) => nextWarmupTopic(current))}>{warmup ? 'Другой вопрос' : 'Предложить тему'}</button></div> : messages.map((message, index) => {
+        const key = `${message.role}-${index}`;
+        return <DialogueLine message={message} key={key} speaking={spokenKey === key} onSpeak={message.role === 'buddy' ? () => toggleVoice(key, message.text) : undefined} />;
+      })}
       {draft && <article className="draft" aria-label="Черновик"><div className="label">Черновик</div><p lang="en">{draft}</p></article>}
       {status === 'waiting' && <p className="waiting">Buddy готовит ответ</p>}
     </section>
@@ -329,11 +359,14 @@ export default function Home() {
   </main>;
 }
 
-function DialogueLine({ message }: { message: Message }) {
+function DialogueLine({ message, speaking, onSpeak }: { message: Message; speaking: boolean; onSpeak?: () => void }) {
   const speaker = message.role === 'buddy' ? partnerById(message.partner) : null;
   return <article className={`message ${message.role}`}>
     <div className="who">{speaker && <img className="avatar" src={speaker.avatar} alt="" width="28" height="28" />}<div className="label">{speaker ? speaker.name : 'Вы'}</div></div>
     <p lang="en">{message.text}</p>
-    <button className="copy" type="button" onClick={() => void navigator.clipboard.writeText(message.text)}>Копировать</button>
+    <div className="actions">
+      {onSpeak && <button className="copy" type="button" aria-pressed={speaking} onClick={onSpeak}>{speaking ? 'Остановить' : 'Озвучить'}</button>}
+      <button className="copy" type="button" onClick={() => void navigator.clipboard.writeText(message.text)}>Копировать</button>
+    </div>
   </article>;
 }
