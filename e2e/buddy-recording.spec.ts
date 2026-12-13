@@ -724,3 +724,124 @@ test("[SD-018] records the user's own topic without choosing the warmup", async 
     await rm(scratch, { recursive: true, force: true });
   }
 });
+
+function micMeter(page: Page) {
+  return page.getByRole("meter", { name: "Уровень микрофона" });
+}
+
+async function readMeter(page: Page): Promise<number> {
+  return Number(await micMeter(page).getAttribute("aria-valuenow"));
+}
+
+async function installToneMic(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const holder = window as unknown as { __buddyGain: number; __buddyAmp?: GainNode };
+    holder.__buddyGain = 0;
+    navigator.mediaDevices.getUserMedia = async () => {
+      const ctx = new AudioContext();
+      const osc = ctx.createOscillator();
+      const amp = ctx.createGain();
+      amp.gain.value = holder.__buddyGain;
+      const dest = ctx.createMediaStreamDestination();
+      osc.frequency.value = 440;
+      osc.connect(amp);
+      amp.connect(dest);
+      holder.__buddyAmp = amp;
+      osc.start();
+      if (ctx.state === "suspended") await ctx.resume();
+      return dest.stream;
+    };
+  });
+}
+
+async function setToneGain(page: Page, gain: number): Promise<void> {
+  await page.evaluate((volume) => {
+    const holder = window as unknown as { __buddyGain: number; __buddyAmp?: GainNode };
+    holder.__buddyGain = volume;
+    if (holder.__buddyAmp) holder.__buddyAmp.gain.value = volume;
+  }, gain);
+}
+
+test("[SD-019] shows a higher meter level for a louder take of the same tone", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+    await installToneMic(page);
+    await setToneGain(page, 0.04);
+    await page.getByRole("button", { name: "Записать" }).click();
+    await expect(page.getByRole("button", { name: "Остановить и отправить" })).toBeVisible();
+    await expect.poll(() => readMeter(page)).toBeGreaterThan(0);
+    const quiet = await readMeter(page);
+    await page.getByRole("button", { name: "Остановить и отправить" }).click();
+    await expect(page.getByRole("button", { name: "Записать" })).toBeEnabled();
+
+    await setToneGain(page, 0.45);
+    await page.getByRole("button", { name: "Записать" }).click();
+    await expect(page.getByRole("button", { name: "Остановить и отправить" })).toBeVisible();
+    await expect.poll(() => readMeter(page)).toBeGreaterThan(quiet + 25);
+  } finally {
+    await closeBuddy(app, "SD-019");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("[SD-020] meter falls in a pause and stays quiet when the mic is silent", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+    await installToneMic(page);
+    await setToneGain(page, 0.45);
+    await page.getByRole("button", { name: "Записать" }).click();
+    await expect.poll(() => readMeter(page)).toBeGreaterThan(25);
+    await setToneGain(page, 0);
+    await expect.poll(() => readMeter(page)).toBe(0);
+    await expect(page.getByRole("button", { name: "Остановить и отправить" })).toBeVisible();
+    await page.getByRole("button", { name: "Остановить и отправить" }).click();
+    await expect(page.getByRole("button", { name: "Записать" })).toBeEnabled();
+
+    await setToneGain(page, 0);
+    await page.getByRole("button", { name: "Записать" }).click();
+    await expect(page.getByRole("button", { name: "Остановить и отправить" })).toBeVisible();
+    await expect.poll(() => readMeter(page)).toBe(0);
+    await page.waitForTimeout(300);
+    expect(await readMeter(page)).toBe(0);
+  } finally {
+    await closeBuddy(app, "SD-020");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("[SD-021] returns the meter to inactive after recording stops", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+    await expect(micMeter(page)).not.toHaveClass(/live/);
+    await expect(micMeter(page)).toHaveAttribute("aria-valuenow", "0");
+    await installToneMic(page);
+    await setToneGain(page, 0.45);
+    await page.getByRole("button", { name: "Записать" }).click();
+    await expect(micMeter(page)).toHaveClass(/live/);
+    await expect.poll(() => readMeter(page)).toBeGreaterThan(25);
+    await page.getByRole("button", { name: "Остановить и отправить" }).click();
+    await expect(micMeter(page)).not.toHaveClass(/live/);
+    await expect(micMeter(page)).toHaveAttribute("aria-valuenow", "0");
+  } finally {
+    await closeBuddy(app, "SD-021");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
