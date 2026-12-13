@@ -659,3 +659,68 @@ test("[SD-015] exports only shown messages during a pending reply", async () => 
     await rm(scratch, { recursive: true, force: true });
   }
 });
+
+const firstWarmup = "What did you do this morning?";
+const secondWarmup = "What is your favorite way to spend a weekend?";
+
+test("[SD-016] offers an English warmup question in an empty dialogue", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+
+    await page.getByRole("button", { name: "Предложить тему" }).click();
+    await expect(page.getByText(firstWarmup)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Записать" })).toBeEnabled();
+    await expect(page.locator(".message")).toHaveCount(0);
+  } finally {
+    await closeBuddy(app, "SD-016");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("[SD-017] replaces the warmup question with a different one", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+
+    await page.getByRole("button", { name: "Предложить тему" }).click();
+    await expect(page.getByText(firstWarmup)).toBeVisible();
+    await page.getByRole("button", { name: "Другой вопрос" }).click();
+    await expect(page.getByText(secondWarmup)).toBeVisible();
+    await expect(page.getByText(firstWarmup)).toHaveCount(0);
+  } finally {
+    await closeBuddy(app, "SD-017");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("[SD-018] records the user's own topic without choosing the warmup", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "buddy-e2e-"));
+  let server: ChildProcess | undefined;
+  let app: ElectronApplication | undefined;
+  try {
+    server = await startGo(scratch);
+    app = await launchBuddy(join(scratch, "electron-profile"));
+    const page = await app.firstWindow();
+
+    await page.getByRole("button", { name: "Предложить тему" }).click();
+    await expect(page.getByText(firstWarmup)).toBeVisible();
+    await sendOneVoiceTurn(page);
+    await expect(page.getByText("I like to practice English")).toBeVisible();
+    await expect(page.locator(".message").filter({ hasText: firstWarmup })).toHaveCount(0);
+  } finally {
+    await closeBuddy(app, "SD-018");
+    await stopProcess(server);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
